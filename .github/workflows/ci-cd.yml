@@ -1,0 +1,58 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint with PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          $issues = Invoke-ScriptAnalyzer -Path . -Recurse -Severity Error
+          $issues | Format-Table -AutoSize
+          if ($issues) { throw "PSScriptAnalyzer found errors" }
+
+      - name: Run Pester tests
+        shell: pwsh
+        run: |
+          Install-Module Pester -MinimumVersion 5.0 -Force -Scope CurrentUser -SkipPublisherCheck
+          Invoke-Pester ./tests -Output Detailed -CI
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Upload and publish runbook
+        run: |
+          az extension add --name automation --yes
+          az automation runbook replace-content \
+            --resource-group "${{ vars.RESOURCE_GROUP }}" \
+            --automation-account-name "${{ vars.AUTOMATION_ACCOUNT }}" \
+            --name "${{ vars.RUNBOOK_NAME }}" \
+            --content @Get-UnprotectedVMs.ps1
+          az automation runbook publish \
+            --resource-group "${{ vars.RESOURCE_GROUP }}" \
+            --automation-account-name "${{ vars.AUTOMATION_ACCOUNT }}" \
+            --name "${{ vars.RUNBOOK_NAME }}"
