@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
     Lists Azure VMs that are not protected by Azure Backup.
+        Version 1.1
 
 .DESCRIPTION
     Uses Azure Resource Graph to compare all virtual machines against the
