@@ -30,29 +30,35 @@ jobs:
           Install-Module Pester -MinimumVersion 5.0 -Force -Scope CurrentUser -SkipPublisherCheck
           Invoke-Pester ./tests -Output Detailed -CI
 
-  deploy:
+  audit:
+    name: Run backup audit in Azure
     needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Log in to Azure
+      - name: Log in to Azure (OIDC, no password)
         uses: azure/login@v2
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          enable-AzPSSession: true
 
-      - name: Upload and publish runbook
-        run: |
-          az extension add --name automation --yes
-          az automation runbook replace-content \
-            --resource-group "${{ vars.RESOURCE_GROUP }}" \
-            --automation-account-name "${{ vars.AUTOMATION_ACCOUNT }}" \
-            --name "${{ vars.RUNBOOK_NAME }}" \
-            --content @Get-UnprotectedVMs.ps1
-          az automation runbook publish \
-            --resource-group "${{ vars.RESOURCE_GROUP }}" \
-            --automation-account-name "${{ vars.AUTOMATION_ACCOUNT }}" \
-            --name "${{ vars.RUNBOOK_NAME }}"
+      - name: Run Get-UnprotectedVMs.ps1
+        uses: azure/powershell@v2
+        with:
+          azPSVersion: latest
+          inlineScript: |
+            if (-not (Get-Module -ListAvailable Az.ResourceGraph)) {
+              Install-Module Az.ResourceGraph -Force -Scope CurrentUser
+            }
+            ./Get-UnprotectedVMs.ps1 -CsvPath ./unprotected-vms.csv
+
+      - name: Upload report
+        uses: actions/upload-artifact@v4
+        with:
+          name: unprotected-vms-report
+          path: unprotected-vms.csv
+          if-no-files-found: warn
